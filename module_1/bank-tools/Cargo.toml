@@ -1,0 +1,12 @@
+[package]
+name = "bank-tools"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "bank_tools"
+path = "src/lib.rs"
+
+
+[dependencies]
+tools_macros = { path = "tools_macros"}
