@@ -21,14 +21,20 @@ fn main() {
 
     loop {
         print!("> ");
-        stdout.flush().unwrap();
-
+        match stdout.flush() {
+            Ok(_) => {}
+            Err(error) => {
+                println!("Ошибка вывода в stdout: {}", error);
+                continue;
+            }
+        }
         let mut input = String::new();
         // read_line возвращает 0 байт при EOF (например, Ctrl+D) — выходим из цикла
-        if stdin.lock().read_line(&mut input).unwrap() == 0 {
+        if let Ok(value) = stdin.lock().read_line(&mut input)
+            && value == 0
+        {
             break;
         }
-
         let args: Vec<&str> = input.as_str().trim().split_whitespace().collect();
         if args.is_empty() {
             println!("Пример: convert text csv test_file.txt");
@@ -38,6 +44,10 @@ fn main() {
         }
         match args[0] {
             "convert" => {
+                if args.len() < 3 {
+                    println!("Пример: convert text csv");
+                    continue;
+                }
                 let format_from = match Format::from_str(args[1]) {
                     Ok(f) => f,
                     Err(e) => {

@@ -16,7 +16,7 @@ impl FromStr for Format {
             "csv" => Ok(Format::Csv),
             "text" => Ok(Format::Text),
             "bin" => Ok(Format::Bin),
-            _ => Err(format!("Неизвестный тип операции: {}", s)),
+            _ => Err(format!("Неизвестный формат операции: {}", s)),
         }
     }
 }

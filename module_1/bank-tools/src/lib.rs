@@ -1,6 +1,8 @@
+use crate::bin_format::MAGIC_BYTES;
 use crate::error::CustomError;
 use crate::format::Format;
 use crate::model::{Metadata, Operation};
+use chrono::NaiveDate;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, Write, stdin};
 use tools_macros::Transaction;
@@ -113,6 +115,13 @@ pub fn get_input(args: &Vec<&str>) -> Result<Box<dyn Read>, CustomError> {
     }
 }
 
+/// Функция проверки валидного формата даты
+pub fn is_valid_date(date: &str) -> Result<(), CustomError> {
+    (date.len() == 10 && NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok())
+        .then_some(())
+        .ok_or(CustomError::InvalidDateFormat(date.to_string()))
+}
+
 fn write_operations<R: Write>(
     writer: &mut R,
     format_to: &Format,
@@ -189,8 +198,8 @@ fn get_format_from_source<R: ReadSeek>(reader: &mut R) -> Result<Format, CustomE
                     "Пустой источник".to_string(),
                 ));
             }
-            let result = match input.len() {
-                5 => Ok(Format::Bin), // первая строка = 5 байт (количество операций (4 байта) и \n => бинарный формат)
+            let result = match input.as_bytes().starts_with(MAGIC_BYTES) {
+                true => Ok(Format::Bin), // первая строка = 5 байт (количество операций (4 байта) и \n => бинарный формат)
                 _ => {
                     let parts: Vec<&str> = input.as_str().trim().split(',').collect();
                     if parts.len() == 4 {
@@ -215,7 +224,7 @@ fn get_format_from_source<R: ReadSeek>(reader: &mut R) -> Result<Format, CustomE
 mod tests {
     use super::*;
     use crate::format::Format;
-    use crate::model::{Category, Kind, Metadata, Operation};
+    use crate::model::{Kind, Metadata, Operation};
     use crate::{Transaction, bin_format, csv_format, text_format};
     use std::fs;
     use std::fs::File;
@@ -226,13 +235,13 @@ mod tests {
         let ops = vec![
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
@@ -258,13 +267,13 @@ mod tests {
         let ops = vec![
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
@@ -290,13 +299,13 @@ mod tests {
         let ops = vec![
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
@@ -304,19 +313,19 @@ mod tests {
         let ops2 = vec![
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
         ];
-        let path1 = "test_compare_ok.csv";
-        let path2 = "test_compare_ok.txt";
+        let path1 = "test_compare_diff_order.csv";
+        let path2 = "test_compare_diff_order.txt";
         create_test_file(path1, &Format::Csv, &ops);
         create_test_file(path2, &Format::Text, &ops2);
         let mut metadata = Metadata::new();
@@ -339,13 +348,13 @@ mod tests {
         let ops = vec![
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
@@ -353,19 +362,19 @@ mod tests {
         let ops2 = vec![
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
             Operation::new(
                 "2026-12-05".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 500000,
             ),
@@ -391,19 +400,19 @@ mod tests {
         let ops = vec![
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
@@ -411,19 +420,19 @@ mod tests {
         let ops2 = vec![
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Salary,
+                "salary".to_string(),
                 Kind::Income,
                 120000,
             ),
             Operation::new(
                 "2026-04-02".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 40000,
             ),
             Operation::new(
                 "2026-04-01".to_string(),
-                Category::Rent,
+                "rent".to_string(),
                 Kind::Expense,
                 120000,
             ),

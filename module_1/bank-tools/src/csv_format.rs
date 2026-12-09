@@ -1,5 +1,6 @@
 use crate::error::CustomError;
-use crate::model::{Category, Kind, Operation};
+use crate::is_valid_date;
+use crate::model::{Kind, Operation};
 use std::io::{BufRead, BufReader, Read, Write};
 
 /// Функция для записи во Writer csv формата
@@ -51,9 +52,8 @@ pub fn read_operations<R: Read>(reader: &mut R) -> Result<Vec<Operation>, Custom
                             input.clear();
                             continue;
                         }
-                        let category: Category = parts[1]
-                            .parse::<Category>()
-                            .map_err(|e| CustomError::UnknownCategory(e))?;
+                        is_valid_date(&date)?;
+                        let category = parts[1].to_string();
                         let kind: Kind = parts[2]
                             .parse::<Kind>()
                             .map_err(|e| CustomError::UnknownKind(e))?;
@@ -85,13 +85,13 @@ mod tests {
             let ops = vec![
                 Operation::new(
                     "2026-04-01".to_string(),
-                    Category::Salary,
+                    "salary".to_string(),
                     Kind::Income,
                     120000,
                 ),
                 Operation::new(
                     "2026-04-02".to_string(),
-                    Category::Rent,
+                    "rent".to_string(),
                     Kind::Expense,
                     40000,
                 ),

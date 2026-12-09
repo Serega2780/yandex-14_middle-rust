@@ -1,5 +1,6 @@
 use crate::error::CustomError;
-use crate::model::{Category, Kind, Operation};
+use crate::is_valid_date;
+use crate::model::{Kind, Operation};
 use std::io::{BufRead, BufReader, Read, Write};
 
 /// Функция для записи во Writer text формата
@@ -40,9 +41,8 @@ pub fn read_operations<R: Read>(reader: &mut R) -> Result<Vec<Operation>, Custom
                     let parts: Vec<&str> = input.trim().split(';').collect();
                     if parts.len() == 4 {
                         let date = parts[0].to_string();
-                        let category: Category = parts[1]
-                            .parse::<Category>()
-                            .map_err(|e| CustomError::UnknownCategory(e))?;
+                        is_valid_date(&date)?;
+                        let category = parts[1].to_string();
                         let kind: Kind = parts[2]
                             .parse::<Kind>()
                             .map_err(|e| CustomError::UnknownKind(e))?;
@@ -65,6 +65,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::fs::File;
+    use std::io::Cursor;
 
     #[test]
     fn test_read_operations_ok() {
@@ -74,13 +75,13 @@ mod tests {
             let ops = vec![
                 Operation::new(
                     "2026-04-01".to_string(),
-                    Category::Salary,
+                    "salary".to_string(),
                     Kind::Income,
                     120000,
                 ),
                 Operation::new(
                     "2026-04-02".to_string(),
-                    Category::Rent,
+                    "rent".to_string(),
                     Kind::Expense,
                     40000,
                 ),
@@ -100,12 +101,23 @@ mod tests {
         {
             let mut f = File::create(file_path).unwrap();
             writeln!(f, "2026-04-01;salary;income;120000").unwrap();
-            writeln!(f, "2026-04-02;rental;expense;40000").unwrap();
+            writeln!(f, "2026-04-02;rental;fake_kind;40000").unwrap();
         }
         let mut f = File::open(file_path).unwrap();
         let ops = read_operations(&mut f);
-        assert!(matches!(ops.unwrap_err(), CustomError::UnknownCategory(_)));
+        assert!(matches!(ops.unwrap_err(), CustomError::UnknownKind(_)));
 
         fs::remove_file(file_path).unwrap();
+    }
+
+    #[test]
+    fn test_read_operations_date_error() {
+        let data = "fake_date;salary;income;120000\n2026-04-02;rental;fake_kind;40000";
+        let mut cursor = Cursor::new(&data[..]);
+        let ops = read_operations(&mut cursor);
+        assert!(matches!(
+            ops.unwrap_err(),
+            CustomError::InvalidDateFormat(_)
+        ));
     }
 }
