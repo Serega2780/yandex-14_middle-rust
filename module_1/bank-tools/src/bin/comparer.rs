@@ -15,7 +15,7 @@ fn main() {
         match tx.apply(&mut metadata) {
             Ok(_) => (),
             Err(e) => {
-                println!("Ошибка сравнения {}", e.to_string());
+                println!("Ошибка сравнения {}", e);
             }
         }
     }

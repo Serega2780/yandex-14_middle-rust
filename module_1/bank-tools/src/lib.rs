@@ -102,7 +102,7 @@ pub struct Compare {}
 
 /// Функция, которая возвращает Read на файл, если присутствует аргумент командной строки с именем файла
 /// и std::io::Stdin в противном случае
-pub fn get_input(args: &Vec<&str>) -> Result<Box<dyn Read>, CustomError> {
+pub fn get_input(args: &[&str]) -> Result<Box<dyn Read>, CustomError> {
     if args.len() >= 4 {
         match open_file(args[3]) {
             Ok(f) => Ok(Box::new(f)),
@@ -154,22 +154,22 @@ fn compare_operation(op: &Operation, op2: &Operation, pos: &i32) -> String {
     if !op.date.eq(&op2.date) {
         return format!(
             "Транзакции отличаются на позиции {}: date: {} != {}",
-            pos, &op.date, &op2.date
+            pos, op.date, op2.date
         );
     } else if op.category != (op2.category) {
         return format!(
             "Транзакции отличаются на позиции {}: category: {} != {}",
-            pos, &op.category, &op2.category
+            pos, op.category, op2.category
         );
     } else if op.kind != (op2.kind) {
         return format!(
             "Транзакции отличаются на позиции {}: kind: {} != {}",
-            pos, &op.kind, &op2.kind
+            pos, op.kind, op2.kind
         );
     } else if op.amount != (op2.amount) {
         return format!(
             "Транзакции отличаются на позиции {}: amount: {} != {}",
-            pos, &op.amount, &op2.amount
+            pos, op.amount, op2.amount
         );
     }
     String::from("OK")

@@ -54,6 +54,12 @@ impl Metadata {
     }
 }
 
+impl Default for Metadata {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Operation {
     pub fn new(date: String, category: String, kind: Kind, amount: i64) -> Self {
         Operation {

@@ -35,7 +35,7 @@ fn main() {
         {
             break;
         }
-        let args: Vec<&str> = input.as_str().trim().split_whitespace().collect();
+        let args: Vec<&str> = input.as_str().split_whitespace().collect();
         if args.is_empty() {
             println!("Пример: convert text csv test_file.txt");
             println!("Или:    convert text csv");
@@ -77,7 +77,7 @@ fn main() {
                 match tx.apply(&mut metadata) {
                     Ok(_) => (),
                     Err(e) => {
-                        println!("Ошибка конвертации {}", e.to_string());
+                        println!("Ошибка конвертации {}", e);
                         continue;
                     }
                 }

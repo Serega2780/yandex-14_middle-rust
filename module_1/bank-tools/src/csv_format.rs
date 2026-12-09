@@ -47,19 +47,17 @@ pub fn read_operations<R: Read>(reader: &mut R) -> Result<Vec<Operation>, Custom
                     let parts: Vec<&str> = input.trim().split(',').collect();
                     if parts.len() == 4 {
                         let date = parts[0].to_string();
-                        if date == "date".to_string() {
+                        if date == "date" {
                             // пропускаем шапку
                             input.clear();
                             continue;
                         }
                         is_valid_date(&date)?;
                         let category = parts[1].to_string();
-                        let kind: Kind = parts[2]
-                            .parse::<Kind>()
-                            .map_err(|e| CustomError::UnknownKind(e))?;
-                        let amount: i64 = parts[3]
-                            .parse::<i64>()
-                            .map_err(|e| CustomError::WrongAmount(e))?;
+                        let kind: Kind =
+                            parts[2].parse::<Kind>().map_err(CustomError::UnknownKind)?;
+                        let amount: i64 =
+                            parts[3].parse::<i64>().map_err(CustomError::WrongAmount)?;
                         operations.push(Operation::new(date, category, kind, amount));
                     }
                 }
