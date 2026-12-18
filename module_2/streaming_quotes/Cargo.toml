@@ -11,5 +11,9 @@ serde = { version = "1.0.230", features = ["derive"] }
 path = "src/lib.rs"
 
 [[bin]]
+name = "server"
+path = "src/bin/server.rs"
+
+[[bin]]
 name = "client"
 path = "src/bin/client.rs"
