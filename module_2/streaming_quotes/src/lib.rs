@@ -3,16 +3,19 @@ use crate::quote::StockQuote;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::fs::File;
-use std::io;
-use std::io::{BufRead, BufReader};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream, UdpSocket};
+use std::process::exit;
+use std::str::FromStr;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{io, thread};
 
 pub mod error;
 pub mod protocol;
 pub mod quote;
+pub mod tickers;
 
 const STOCKS: &str = include_str!("../assets/available_tickets.txt");
 
@@ -35,28 +38,6 @@ impl Subscription {
     }
 }
 
-// Server
-pub struct Server {
-    listener: TcpListener,
-    udp_address: String,
-    socket: UdpSocket,
-    subscriptions: Subscriptions,
-}
-
-impl Server {
-    pub fn new(tcp_addr: &str, udp_addr: &str) -> Result<Self, CustomError> {
-        let udp_socket = UdpSocket::bind(udp_addr)?;
-        println!("UDP server listening on {}", udp_addr);
-        let listener = TcpListener::bind(tcp_addr)?;
-        eprintln!("TCP server listening on {}", tcp_addr);
-        Ok(Self {
-            listener,
-            udp_address: udp_addr.to_string(),
-            socket: udp_socket,
-            subscriptions: Arc::new(RwLock::new(HashMap::new())),
-        })
-    }
-}
 pub fn get_current_timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -104,5 +85,71 @@ impl Client {
             tickets,
             stream,
         })
+    }
+
+    pub fn send_ping(&self, server_udp_address: SocketAddr) {
+        loop {
+            thread::sleep(Duration::from_millis(2_000));
+            match &self.socket.send_to(b"PING\n", server_udp_address) {
+                Ok(_) => {}
+                Err(e) => eprintln!("PING send error {}", e),
+            }
+        }
+    }
+
+    pub fn send_command(&mut self) {
+        match self
+            .stream
+            .write_all(format!("STREAM {} {}", self.udp_self_addr, self.tickets).as_bytes())
+        {
+            Ok(_) => (),
+            Err(err) => {
+                eprintln!("Error writing to tcp connection: {:?}", err);
+                exit(1);
+            }
+        }
+        match self.stream.write_all(b"\n") {
+            Ok(_) => (),
+            Err(err) => {
+                eprintln!("Error writing to tcp connection: {:?}", err);
+                exit(1);
+            }
+        }
+        match self.stream.flush() {
+            Ok(_) => (),
+            Err(err) => {
+                eprintln!("Error writing to tcp connection: {:?}", err);
+                exit(1);
+            }
+        }
+    }
+
+    pub fn receive_response(&mut self) -> SocketAddr {
+        let mut buf = [0u8; 1024];
+        match self.stream.read(&mut buf) {
+            Ok(size) => {
+                let response = String::from_utf8_lossy(&buf[..size]).trim().to_string();
+                if !response.starts_with("OK") {
+                    eprintln!(
+                        "Error getting response OK from tcp connection: {:?}",
+                        response
+                    );
+                    exit(1);
+                }
+                eprintln!("{}", response);
+                let r = response.split('|').collect::<Vec<&str>>();
+                match SocketAddr::from_str(r[1].trim_end_matches(&['\n'][..])) {
+                    Ok(addr) => addr,
+                    Err(err) => {
+                        eprintln!("Error parsing server socket address: {:?}", err);
+                        exit(1);
+                    }
+                }
+            }
+            Err(err) => {
+                eprintln!("Error getting response OK from tcp connection: {:?}", err);
+                exit(1);
+            }
+        }
     }
 }
