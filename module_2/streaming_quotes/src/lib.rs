@@ -5,12 +5,14 @@ use crate::tickers::Ticker;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::iter::Iterator;
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::process::exit;
 use std::str::FromStr;
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, RwLock, RwLockReadGuard, mpsc};
+use std::string::ToString;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, RwLock, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{io, thread};
 
@@ -19,8 +21,7 @@ pub mod protocol;
 pub mod quote;
 pub mod tickers;
 
-const STOCKS: &str = include_str!("../assets/available_tickets.txt");
-
+pub type StockDictionary = HashSet<String>;
 pub type Subscriptions = Arc<RwLock<HashMap<SocketAddr, Subscription>>>;
 pub type Channels = Arc<RwLock<HashMap<SocketAddr, Sender<StockQuote>>>>;
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -46,10 +47,16 @@ pub struct Server {
     udp_address: String,
     socket: UdpSocket,
     subscriptions: Subscriptions,
+    pub stocks_dictionary: StockDictionary,
+    ticker_tx_channel: Sender<Vec<SocketAddr>>,
 }
 
 impl Server {
-    pub fn new(tcp_addr: &str, udp_addr: &str) -> Result<Self, CustomError> {
+    pub fn new(
+        tcp_addr: &str,
+        udp_addr: &str,
+        ticker_tx_channel: Sender<Vec<SocketAddr>>,
+    ) -> Result<Self, CustomError> {
         let udp_socket = UdpSocket::bind(udp_addr)?;
         println!("UDP server listening on {}", udp_addr);
         let listener = TcpListener::bind(tcp_addr)?;
@@ -59,6 +66,8 @@ impl Server {
             udp_address: udp_addr.to_string(),
             socket: udp_socket,
             subscriptions: Arc::new(RwLock::new(HashMap::new())),
+            stocks_dictionary: new_stocks_dictionary(),
+            ticker_tx_channel,
         })
     }
 
@@ -70,6 +79,7 @@ impl Server {
                     let cs = Arc::clone(&self.subscriptions);
                     let cs2 = Arc::clone(&self.subscriptions);
                     let tx_ref = Arc::clone(&tx_ref);
+                    let s_d = self.stocks_dictionary.clone();
                     let server_socket = match self.socket.try_clone() {
                         Ok(s) => s,
                         Err(err) => {
@@ -80,7 +90,7 @@ impl Server {
                     let udp_address = self.udp_address.clone();
                     thread::spawn(move || {
                         let reader = BufReader::new(&stream);
-                        match add_client(reader, cs) {
+                        match add_client(reader, cs, s_d) {
                             Ok(sa) => {
                                 write_flush_wrapper(&mut stream, udp_address);
                                 drop(stream);
@@ -102,7 +112,7 @@ impl Server {
                                     b"ERR empty ticker list\n",
                                     err,
                                 ),
-                                CustomError::UnknownKind(_) => {
+                                CustomError::UnknownTicker(_) => {
                                     write_error_response(&mut stream, b"ERR unknown ticker\n", err)
                                 }
                                 _ => write_error_response(&mut stream, b"Other error\n", err),
@@ -152,37 +162,28 @@ impl Server {
         }
     }
 
-    pub fn subscriptions_watcher(&self, channels: Channels) {
+    pub fn subscriptions_watcher(&self) {
         loop {
             thread::sleep(Duration::from_millis(2_000));
-            let mut subscriptions: Vec<Subscription> = Vec::new();
-            match self.subscriptions.read() {
-                Ok(guard_read) => {
-                    subscriptions = guard_read.values().cloned().collect();
-                }
-                Err(err) => {
-                    eprintln!("Ошибка получения read lock subscriptions {}", err)
-                }
-            }
-            for subscription in subscriptions.iter() {
-                if subscription.updated_at.abs_diff(get_current_timestamp()) > 5_000 {
-                    match channels.write() {
-                        Ok(mut guard_write) => {
-                            if let Some(tx) = guard_write.remove(&subscription.udp_address) {
-                                drop(tx);
-                            }
-                        }
-                        Err(err) => {
-                            eprintln!("Ошибка получения write lock channels {}", err)
+            {
+                match self.subscriptions.write() {
+                    Ok(mut guard_write) => {
+                        let temp = guard_write
+                            .values()
+                            .filter(|&s| s.updated_at.abs_diff(get_current_timestamp()) > 5_000)
+                            .map(|s| s.udp_address)
+                            .collect::<Vec<SocketAddr>>();
+                        guard_write.retain(|&s_a, _s| !temp.contains(&s_a));
+                        match self.ticker_tx_channel.send(temp) {
+                            Ok(_) => {}
+                            Err(err) => eprintln!(
+                                "Ошибка отправки списка сокетов на удаление из рассылки {}",
+                                err
+                            ),
                         }
                     }
-                    match self.subscriptions.write() {
-                        Ok(mut guard_write) => {
-                            guard_write.remove(&subscription.udp_address);
-                        }
-                        Err(err) => {
-                            eprintln!("Ошибка получения write lock subscriptions {}", err)
-                        }
+                    Err(err) => {
+                        eprintln!("Ошибка получения write lock subscriptions {}", err)
                     }
                 }
             }
@@ -196,8 +197,12 @@ pub fn get_current_timestamp() -> u64 {
         .unwrap_or(0) as u64
 }
 
-pub fn start_ticker(tx_ref: Channels) {
-    Ticker::new().generate_ticker(tx_ref)
+pub fn start_ticker(
+    tx_ref: Channels,
+    s_d: HashSet<String>,
+    ticker_rx_channel: Receiver<Vec<SocketAddr>>,
+) {
+    Ticker::new().generate_ticker(tx_ref, s_d, ticker_rx_channel)
 }
 
 pub fn read_file(path: &str) -> Result<String, CustomError> {
@@ -218,9 +223,19 @@ pub fn read_file(path: &str) -> Result<String, CustomError> {
     Ok(result)
 }
 
+fn new_stocks_dictionary() -> StockDictionary {
+    include_str!("../assets/available_tickets.txt")
+        .trim()
+        .split(',')
+        .map(str::trim)
+        .filter(|ticker| !ticker.is_empty())
+        .map(str::to_string)
+        .collect()
+}
 fn add_client(
     reader: BufReader<&TcpStream>,
     subscriptions: Subscriptions,
+    s_d: StockDictionary,
 ) -> Result<SocketAddr, CustomError> {
     fn save_subscription(
         subscription: Subscription,
@@ -248,7 +263,7 @@ fn add_client(
     }
 
     let tcp_request = read_line(reader)?;
-    let subscription = parse_tcp_request(tcp_request.as_str())?;
+    let subscription = parse_tcp_request(tcp_request.as_str(), s_d)?;
     save_subscription(subscription, subscriptions)
 }
 
@@ -292,37 +307,30 @@ fn start_ticker_listener(
     }
     loop {
         match ticker_rx.recv() {
-            Ok(stock_quote) => {
-                let read_lock_hm = match subscriptions_ref.read() {
-                    Ok(hm) => hm,
-                    Err(err) => {
-                        eprintln!("Ошибка получения read_lock на Subcriptions {}", err);
-                        continue;
+            Ok(stock_quote) => match subscriptions_ref.read() {
+                Ok(hm) => {
+                    let subs = hm.get(&sa);
+                    if let Some(subs) = subs
+                        && is_contains_ticket(subs, &stock_quote.ticket)
+                        && let Err(err) = socket.send_to(stock_quote.to_wire_line().as_bytes(), sa)
+                    {
+                        eprintln!("Ошибка отправки котировки для {} {}", sa, err);
                     }
-                };
-                let subs = get_subscription(&sa, read_lock_hm);
-                if let Some(subs) = subs
-                    && is_contains_ticket(subs, &stock_quote.ticket)
-                    && let Err(err) = socket.send_to(stock_quote.to_wire_line().as_bytes(), sa)
-                {
-                    eprintln!("Ошибка отправки котировки для {} {}", sa, err);
                 }
-            }
+                Err(err) => {
+                    eprintln!("Ошибка получения read_lock на Subcriptions {}", err);
+                    continue;
+                }
+            },
             Err(err) => {
                 eprintln!("Канал котировок закрыт для {}. Завершаем поток {}", sa, err);
                 break;
             }
         }
     }
-    fn get_subscription(
-        sa: &SocketAddr,
-        guard: RwLockReadGuard<HashMap<SocketAddr, Subscription>>,
-    ) -> Option<Subscription> {
-        guard.get(sa).map(|sub| sub.to_owned())
-    }
 }
 
-fn is_contains_ticket(subs: Subscription, ticket: &String) -> bool {
+fn is_contains_ticket(subs: &Subscription, ticket: &String) -> bool {
     subs.tickets.contains(ticket)
 }
 
@@ -332,6 +340,7 @@ pub struct Client {
     udp_self_addr: String,
     tickets: String,
     stream: TcpStream,
+    pub stocks_dictionary: StockDictionary,
 }
 
 impl Client {
@@ -347,6 +356,7 @@ impl Client {
             udp_self_addr,
             tickets,
             stream,
+            stocks_dictionary: new_stocks_dictionary(),
         })
     }
 
@@ -388,10 +398,10 @@ impl Client {
     }
 
     pub fn receive_response(&mut self) -> SocketAddr {
-        let mut buf = [0u8; 1024];
-        match self.stream.read(&mut buf) {
-            Ok(size) => {
-                let response = String::from_utf8_lossy(&buf[..size]).trim().to_string();
+        let mut response = String::new();
+        let mut reader = BufReader::new(&mut self.stream);
+        match reader.read_line(&mut response) {
+            Ok(_size) => {
                 if !response.starts_with("OK") {
                     eprintln!(
                         "Error getting response OK from tcp connection: {:?}",
@@ -401,12 +411,17 @@ impl Client {
                 }
                 eprintln!("{}", response);
                 let r = response.split('|').collect::<Vec<&str>>();
-                match SocketAddr::from_str(r[1].trim_end_matches(&['\n'][..])) {
-                    Ok(addr) => addr,
-                    Err(err) => {
-                        eprintln!("Error parsing server socket address: {:?}", err);
-                        exit(1);
+                if r.len() == 2 {
+                    match SocketAddr::from_str(r[1].trim_end_matches(&['\n'][..])) {
+                        Ok(addr) => addr,
+                        Err(err) => {
+                            eprintln!("Error parsing server udp address: {:?}", err);
+                            exit(1);
+                        }
                     }
+                } else {
+                    eprintln!("No udp server address received!");
+                    exit(1);
                 }
             }
             Err(err) => {
@@ -424,78 +439,87 @@ mod tests {
 
     #[test]
     fn test_quote_serde_ok() {
+        let s_d = new_stocks_dictionary();
         let quote = StockQuote::new("TSLA".to_string(), 686.92, 1839);
         let quote_str = quote.to_wire_line();
         assert!(quote_str.contains("TSLA|686.92|1839"),);
-        let quote2 = StockQuote::from_wire_line(&quote_str).unwrap();
+        let quote2 = StockQuote::from_wire_line(&quote_str, &s_d).unwrap();
         assert_eq!(quote, quote2);
     }
 
     #[test]
     fn test_quote_serde_nok() {
+        let s_d = new_stocks_dictionary();
         let quote_str_wrong = "TSLA2|686.92|1839|2346347657";
         assert!(matches!(
-            StockQuote::from_wire_line(&quote_str_wrong).unwrap_err(),
+            StockQuote::from_wire_line(&quote_str_wrong, &s_d).unwrap_err(),
             CustomError::ParsingError(_)
         ));
     }
 
     #[test]
     fn test_quote_serde_nok2() {
-        let quote_str_wrong = "TSLA2|-686.92|1839|2346347657";
+        let s_d = new_stocks_dictionary();
+        let quote_str_wrong = "TSLA|-686.92|1839|2346347657";
         assert!(matches!(
-            StockQuote::from_wire_line(&quote_str_wrong).unwrap_err(),
+            StockQuote::from_wire_line(&quote_str_wrong, &s_d).unwrap_err(),
             CustomError::ParsingError(_)
         ));
     }
 
     #[test]
     fn test_quote_serde_nok3() {
-        let quote_str_wrong = "TSLA2|686.92|-1839|2346347657";
+        let s_d = new_stocks_dictionary();
+        let quote_str_wrong = "TSLA|686.92|-1839|2346347657";
         assert!(matches!(
-            StockQuote::from_wire_line(&quote_str_wrong).unwrap_err(),
+            StockQuote::from_wire_line(&quote_str_wrong, &s_d).unwrap_err(),
             CustomError::ParsingError(_)
         ));
     }
 
     #[test]
     fn test_stream_de_ok() {
+        let s_d = new_stocks_dictionary();
         let stream_str = "STREAM 127.0.0.1:9000 AAPL,MSFT,GOOGL,TSLA,JPM";
-        assert!(parse_tcp_request(stream_str).is_ok());
+        assert!(parse_tcp_request(stream_str, s_d).is_ok());
     }
 
     #[test]
     fn test_stream_de_nok() {
+        let s_d = new_stocks_dictionary();
         let stream_str = "STREAMER 127.0.0.1:9000 AAPL,MSFT,GOOGL,TSLA,JPM";
         assert!(matches!(
-            parse_tcp_request(stream_str).unwrap_err(),
+            parse_tcp_request(stream_str, s_d).unwrap_err(),
             CustomError::WrongTcpRequestFormat(_),
         ));
     }
 
     #[test]
     fn test_stream_de_nok2() {
+        let s_d = new_stocks_dictionary();
         let stream_str = "STREAM 555.555.555.555:9000 AAPL,MSFT,GOOGL,TSLA,JPM";
         assert!(matches!(
-            parse_tcp_request(stream_str).unwrap_err(),
+            parse_tcp_request(stream_str, s_d).unwrap_err(),
             CustomError::WrongUdpAddress(_),
         ));
     }
 
     #[test]
     fn test_stream_de_nok3() {
+        let s_d = new_stocks_dictionary();
         let stream_str = "STREAM 255.255.255.255:9000 ";
         assert!(matches!(
-            parse_tcp_request(stream_str).unwrap_err(),
+            parse_tcp_request(stream_str, s_d).unwrap_err(),
             CustomError::EmptyTickersList,
         ));
     }
 
     #[test]
     fn test_stream_de_nok4() {
+        let s_d = new_stocks_dictionary();
         let stream_str = "STREAM 127.0.0.1:9000 AAPL5,MSFT,GOOGL,TSLA,JPM";
         assert!(matches!(
-            parse_tcp_request(stream_str).unwrap_err(),
+            parse_tcp_request(stream_str, s_d).unwrap_err(),
             CustomError::UnknownTicker(_),
         ));
     }
@@ -546,7 +570,7 @@ mod tests {
             SocketAddr::from_str("127.0.0.1:2323").unwrap(),
             HashSet::from(["AAPL".to_string(), "MSFT".to_string(), "TSLA".to_string()]),
         );
-        assert_eq!(true, is_contains_ticket(subscrition, &ticket))
+        assert_eq!(true, is_contains_ticket(&subscrition, &ticket))
     }
 
     #[test]
@@ -556,7 +580,7 @@ mod tests {
             SocketAddr::from_str("127.0.0.1:2323").unwrap(),
             HashSet::from(["MSFT".to_string(), "TSLA".to_string()]),
         );
-        assert_eq!(false, is_contains_ticket(subscrition, &ticket))
+        assert_eq!(false, is_contains_ticket(&subscrition, &ticket))
     }
 
     fn create_test_file(path: &str, ops: &Vec<String>) {

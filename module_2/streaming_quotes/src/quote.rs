@@ -1,4 +1,4 @@
-use crate::STOCKS;
+use crate::StockDictionary;
 use crate::error::CustomError;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
@@ -45,7 +45,7 @@ impl StockQuote {
     }
 
     /// Разбор полезной нагрузки без `\n`.
-    pub fn from_wire_line(line: &str) -> Result<Self, CustomError> {
+    pub fn from_wire_line(line: &str, s_d: &StockDictionary) -> Result<Self, CustomError> {
         let parts: Vec<&str> = line.split('|').collect();
         if parts.len() != 4 {
             Err(CustomError::ParsingError(format!(
@@ -54,7 +54,7 @@ impl StockQuote {
             )))
         } else {
             let ticket = parts[0].trim();
-            if !STOCKS.contains(ticket) {
+            if !s_d.contains(ticket) {
                 return Err(CustomError::ParsingError(format!(
                     "Тикет отсутствует в справочнике {}",
                     ticket

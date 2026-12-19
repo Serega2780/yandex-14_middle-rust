@@ -40,7 +40,7 @@ fn main() {
                     continue;
                 }
             };
-            match StockQuote::from_wire_line(quote_result) {
+            match StockQuote::from_wire_line(quote_result, &client_ref2.stocks_dictionary) {
                 Ok(quote) => println!("{}", quote),
                 Err(err) => {
                     eprintln!("StockQuote deserialization error: {:?}", err);

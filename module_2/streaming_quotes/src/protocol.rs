@@ -1,9 +1,12 @@
 use crate::error::CustomError;
-use crate::{STOCKS, Subscription};
+use crate::{StockDictionary, Subscription};
 use std::collections::HashSet;
 use std::net::SocketAddr;
 
-pub fn parse_tcp_request(tcp_request: &str) -> Result<Subscription, CustomError> {
+pub fn parse_tcp_request(
+    tcp_request: &str,
+    s_d: StockDictionary,
+) -> Result<Subscription, CustomError> {
     let trimmed_tcp_request = tcp_request.trim_start();
     if trimmed_tcp_request.is_empty() {
         return Err(CustomError::WrongTcpRequestFormat(
@@ -41,13 +44,13 @@ pub fn parse_tcp_request(tcp_request: &str) -> Result<Subscription, CustomError>
     if tickets.is_empty() {
         return Err(CustomError::EmptyTickersList);
     }
-    validate_tickets(&tickets)?;
+    validate_tickets(&tickets, s_d)?;
     Ok(Subscription::new(udp_address, tickets))
 }
 
-fn validate_tickets(tickets: &HashSet<String>) -> Result<(), CustomError> {
+fn validate_tickets(tickets: &HashSet<String>, s_d: StockDictionary) -> Result<(), CustomError> {
     for ticket in tickets {
-        if !STOCKS.contains(ticket.as_str()) {
+        if !s_d.contains(ticket.as_str()) {
             return Err(CustomError::UnknownTicker(ticket.clone()));
         }
     }

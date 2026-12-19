@@ -6,16 +6,12 @@ use std::sync::PoisonError;
 pub enum CustomError {
     InvalidDateFormat(String),
     ParsingError(String),
-    WriteChannelError(String),
-    ReadChannelError(String),
     WrongTcpRequestFormat(String),
     WrongUdpAddress(String),
-    UnknownKind(String),
     UnknownTicker(String),
     EmptyTickersList,
     MutexError(String),
     AnyError(std::io::Error),
-    WriteTcpError,
     EmptyFileError(String),
 }
 
@@ -26,10 +22,7 @@ impl Display for CustomError {
                 write!(f, "Неверный формат даты '{}", error)
             }
             Self::ParsingError(error) => write!(f, "Ошибка парсинга {}", error),
-            Self::WriteChannelError(text) => write!(f, "Ошибка записи в канал {}", text),
-            Self::ReadChannelError(text) => write!(f, "Ошибка чтения {}", text),
             Self::WrongTcpRequestFormat(name) => write!(f, "Неверный формат записи {}", name),
-            Self::UnknownKind(name) => write!(f, "Неизвестный тип операции {}", name),
             Self::WrongUdpAddress(text) => write!(f, "Невалидный upd адрес {}", text),
             Self::UnknownTicker(err) => write!(f, "Неизвестный тикер {}", err),
             Self::EmptyTickersList => write!(f, "Пустой список тикеров"),
@@ -39,7 +32,6 @@ impl Display for CustomError {
             Self::AnyError(err) => {
                 write!(f, "{err}")
             }
-            Self::WriteTcpError => write!(f, "Ошибка записи по tcp"),
             Self::EmptyFileError(error) => write!(f, "Пустой файл {}", error),
         }
     }
