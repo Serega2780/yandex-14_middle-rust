@@ -1,0 +1,9 @@
+[package]
+name = "blog-client"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+[build-dependencies]
+tonic-prost-build = "0.14.11"
